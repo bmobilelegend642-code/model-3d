@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesh Generator</title>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#e8ecf2;--panel:#fff;--ink:#17223b;--line:#aab4c6;--go:#2454d6}
+@media(prefers-color-scheme:dark){:root{--bg:#161b26;--panel:#202838;--ink:#e8ecf2;--line:#465372;--go:#4d78ee}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:16px;display:grid;gap:12px}
+h1{margin:8px 0;font-size:1.5rem}
+/* lantai grid seperti viewport editor 3D */
+model-viewer{width:100%;height:360px;background-color:var(--panel);border:1px solid var(--line);
+background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:32px 32px}
+input,select,button{font:inherit;padding:10px;width:100%;box-sizing:border-box}
+button{background:var(--go);color:#fff;border:0;border-radius:6px}
+button:disabled{opacity:.5}
+a{color:var(--go);margin-right:16px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Prompt atau gambar jadi 3D</h1>
+  <model-viewer id="view" camera-controls alt="Preview model 3D"></model-viewer>
+  <label>Prompt (bahasa Inggris) <input id="prompt" maxlength="300" placeholder="wooden treasure chest, low poly"></label>
+  <label>Atau gambar (PNG/JPG) <input type="file" id="file" accept="image/png,image/jpeg"></label>
+  <label>Maksimal triangle
+    <select id="poly"><option>5000</option><option selected>10000</option><option>20000</option></select>
+  </label>
+  <button id="go">Buat model</button>
+  <div id="status" role="status">Tulis satu objek, atau pilih gambarnya.</div>
+  <div id="links"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const read = (f) => new Promise((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f);
+});
+async function api(url, options) {
+  const res = await fetch(url, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Server gagal merespons.');
+  return data;
+}
+$('go').onclick = async () => {
+  const file = $('file').files[0];
+  const prompt = $('prompt').value.trim();
+  if (!prompt && !file) return ($('status').textContent = 'Isi prompt atau pilih gambar.');
+  if (!prompt && file.size > 10e6) return ($('status').textContent = 'Gambar maksimal 10 MB.');
+  $('go').disabled = true; $('links').innerHTML = ''; $('view').removeAttribute('src');
+  try {
+    $('status').textContent = 'Mengunggah…';
+    const { id } = await api('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, image: prompt ? '' : await read(file), polycount: $('poly').value }),
+    });
+    let task;
+    do {
+      await wait(5000);
+      task = await api(`/api/task/${id}`);
+      $('status').textContent = `Membuat model… (request pertama bisa beberapa menit)`;
+    } while (['PENDING', 'IN_PROGRESS'].includes(task.status));
+    if (task.status !== 'SUCCEEDED') throw new Error(task.error || 'Pembuatan gagal. Coba gambar lain.');
+    $('view').src = `/api/model/${id}/glb`;
+    $('links').innerHTML = task.formats
+      .map((f) => `<a href="/api/model/${id}/${f}?download=1">Unduh ${f.toUpperCase()}</a>`).join('');
+    $('status').textContent = 'Model jadi.';
+  } catch (e) {
+    $('status').textContent = e.message;
+  }
+  $('go').disabled = false;
+};
+</script>
+</body>
+</html>
